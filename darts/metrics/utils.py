@@ -940,6 +940,73 @@ def _safe_scaled_divide(
     return result
 
 
+def _safe_pct_divide(
+    errors: np.ndarray,
+    scale: np.ndarray,
+    zero_division: str = "warn",
+) -> np.ndarray:
+    """Divides ``errors`` by ``scale`` for percentage-style metrics, returning
+    ``np.nan`` where ``scale`` is zero.
+
+    Unlike :func:`_safe_scaled_divide` — which fills the ``0/0`` case with
+    ``1.0`` to express "on par with naive baseline" for scaled-error metrics
+    — this helper always fills zero-scale entries with ``np.nan`` because
+    percentage metrics multiply the ratio by ``100``; a fill of ``1.0`` would
+    surface as a ``100 %`` error and be misleading.
+
+    Parameters
+    ----------
+    errors
+        Numerator array. Broadcasts against ``scale``.
+    scale
+        Denominator array (e.g. the sum, mean, or range of ``actual_series``).
+    zero_division
+        Controls behavior when ``scale`` is (near) zero.
+
+        * ``"warn"`` (default) – fill zero-scale entries with ``np.nan`` and
+          emit a warning.
+        * ``"raise"`` – raise a ``ValueError`` (the legacy behavior).
+
+    Returns
+    -------
+    np.ndarray
+        The result of ``errors / scale`` with zero-scale entries replaced by
+        ``np.nan``.
+    """
+    if zero_division not in ["warn", "raise"]:
+        raise_log(
+            ValueError(
+                f"`zero_division` must be 'warn' or 'raise'. Received {zero_division}."
+            ),
+            logger=logger,
+        )
+
+    zero_mask = np.isclose(scale, 0.0)
+    if not zero_mask.any():
+        return errors / scale
+
+    if zero_division == "raise":
+        raise_log(
+            ValueError(
+                "Cannot compute percentage metric: the denominator "
+                "(e.g. sum, mean, or range of `actual_series`) is zero "
+                "for some components."
+            ),
+            logger=logger,
+        )
+
+    # Avoid runtime warnings from the masked divide
+    safe_scale = np.where(zero_mask, 1.0, scale)
+    result = np.where(zero_mask, np.nan, errors / safe_scale)
+
+    logger.warning(
+        "The denominator (e.g. sum, mean, or range of `actual_series`) is "
+        "zero for some components in the percentage metric. Those entries "
+        "are set to NaN."
+    )
+    return result
+
+
 def _unique_labels(y_true: np.ndarray, y_pred: np.ndarray) -> list[np.ndarray]:
     """Returns unique labels for each component in the true and predicted labels."""
     labels = []
